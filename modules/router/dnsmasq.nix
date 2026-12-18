@@ -33,6 +33,7 @@ in
 
       # Upstream
       no-resolv = true;
+      resolv-file = lib.mkForce [ ];
       server = cfg.dns.upstream;
       domain-needed = true;
       bogus-priv = true;
