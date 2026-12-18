@@ -50,8 +50,16 @@ let
   # Скрипт применения affinity/RPS (идемпотентный, можно запускать повторно)
   affinityScript = pkgs.writeShellScript "nic-affinity" ''
     set -eu
+    PATH=${pkgs.coreutils}/bin:$PATH
     ${lib.concatStrings (
       lib.mapAttrsToList (dev: nic: ''
+        # Драйвер (например r8169) выделяет IRQ заново при поднятии интерфейса
+        # (ip link set up), и привязка, сделанная раньше, теряется. Поэтому
+        # ждём, пока networkd поднимет интерфейс (флаг IFF_UP), до 120 с.
+        for i in $(seq 120); do
+          [ $(( $(cat /sys/class/net/${dev}/flags) & 1 )) -eq 1 ] && break
+          sleep 1
+        done
         ${lib.optionalString (nic.irqCpu != null) ''
           # все IRQ, принадлежащие ${dev}, — на ядро ${toString nic.irqCpu}
           for irq in $(${pkgs.gawk}/bin/awk '$NF == "${dev}" || $NF ~ /^${dev}-/ { sub(":", "", $1); print $1 }' /proc/interrupts); do
@@ -114,7 +122,12 @@ in
       systemd.services.nic-affinity = {
         description = "Pin NIC IRQs and configure RPS";
         wantedBy = [ "multi-user.target" ];
-        after = map (d: "sys-subsystem-net-devices-${d}.device") (lib.attrNames cfg.nics);
+        # После networkd: он поднимает интерфейсы, а с ними драйвер выделяет IRQ.
+        # Если интерфейс переподнимали вручную — systemctl restart nic-affinity
+        after = [
+          "systemd-networkd.service"
+        ]
+        ++ map (d: "sys-subsystem-net-devices-${d}.device") (lib.attrNames cfg.nics);
         wants = map (d: "sys-subsystem-net-devices-${d}.device") (lib.attrNames cfg.nics);
         serviceConfig = {
           Type = "oneshot";
