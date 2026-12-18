@@ -1,3 +1,7 @@
+# CI: на каждый push и pull request проверяем, что конфигурация
+# отформатирована и СОБИРАЕТСЯ целиком (включая проверку nft-ruleset,
+# конфигов sshd/dnsmasq и т.д.). Роутер применяет main автоматически
+# (GitOps), поэтому зелёный CI — обязательное условие перед мержем.
 name: check
 on:
   push:
@@ -8,7 +12,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: cachix/install-nix-action@v31
+      # Единый стиль .nix файлов (исправить локально: nix fmt)
       - name: Format
         run: nix fmt -- --check $(git ls-files '*.nix')
+      # Вычисление и сборка системы nixrouter (checks в flake.nix)
       - name: Evaluate and build system closure
         run: nix flake check -L

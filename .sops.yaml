@@ -1,11 +1,20 @@
-# Recipients for secrets/*.yaml.
-#   admin:     age key of the operator (~/.config/sops/age/keys.txt) — keep a backup!
-#   nixrouter: host SSH ed25519 key, `ssh-to-age < /etc/ssh/ssh_host_ed25519_key.pub`
-# After changing recipients: `sops updatekeys secrets/router.yaml`.
+# Настройки sops: кто может расшифровать secrets/*.yaml.
+#
+# Файл секретов шифруется сразу для нескольких получателей (age-ключей).
+# Расшифровать может любой из них:
+#   admin     — ключ администратора: ~/.config/sops/age/keys.txt на роутере.
+#               Нужен, чтобы РЕДАКТИРОВАТЬ секреты. Обязательно сделайте копию!
+#   nixrouter — ключ самого хоста, получен из его SSH-ключа:
+#               ssh-to-age < /etc/ssh/ssh_host_ed25519_key.pub
+#               Им sops-nix расшифровывает секреты при активации системы.
+#
+# После изменения списка получателей перешифровать файл:
+#   sops updatekeys secrets/router.yaml
 keys:
   - &admin age1nmq7t3t89uywvc9sk8uugxs3vgrvtmc4nz4lw2snwp5tp7ehmpwqkkn06p
   - &nixrouter age1va9rnc2048nc784sz6jejglrydcxqp4u8a4sc0g0qvl8r8zkf4hqvtftf9
 creation_rules:
+  # Все yaml в secrets/ шифруются для admin и хоста
   - path_regex: secrets/[^/]+\.yaml$
     key_groups:
       - age:

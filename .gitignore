@@ -1,5 +1,8 @@
+# Ссылки на результаты nix build
 result
 result-*
+# direnv
 .direnv/
+# Случайно расшифрованные секреты и приватные ключи — никогда в git
 *.dec.yaml
 keys.txt

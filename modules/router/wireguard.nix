@@ -1,6 +1,11 @@
-# WireGuard wg0 as a networkd netdev. The private key comes from sops
-# (secrets/router.yaml: wireguard/private-key). wg0 is an internal interface:
-# its peers get DNS/SSH on the router, the LAN and NAT to the WAN.
+# WireGuard-интерфейс wg0 (VPN для удалённого доступа в LAN), настраивается
+# через systemd-networkd. Приватный ключ хранится зашифрованным в
+# secrets/router.yaml (ключ `wireguard/private-key`) и расшифровывается sops-nix.
+#
+# wg0 — внутренний интерфейс (lib.nix): его пиры получают DNS/SSH роутера,
+# доступ в LAN и выход в интернет через NAT.
+#
+# Диагностика: sudo wg show
 {
   config,
   lib,
@@ -13,6 +18,9 @@ let
 in
 {
   config = lib.mkIf wg.enable {
+    # Секрет расшифровывается в /run/secrets/wireguard/private-key, читать
+    # его может только systemd-networkd. При изменении секрета networkd
+    # перезапускается.
     sops.secrets."wireguard/private-key" = {
       owner = "systemd-network";
       group = "systemd-network";
@@ -21,6 +29,7 @@ in
     };
 
     systemd.network = {
+      # Виртуальное устройство wg0
       netdevs."30-${rl.wgInterface}" = {
         netdevConfig = {
           Name = rl.wgInterface;
@@ -30,11 +39,12 @@ in
           PrivateKeyFile = config.sops.secrets."wireguard/private-key".path;
           ListenPort = wg.listenPort;
         };
+        # Пиры из router.wireguard.peers -> секции [WireGuardPeer]
         wireguardPeers = map (
           p:
           {
             PublicKey = p.publicKey;
-            AllowedIPs = p.allowedIPs;
+            AllowedIPs = p.allowedIPs; # какие адреса пира пускать/маршрутизировать
           }
           // lib.optionalAttrs (p.endpoint != null) { Endpoint = p.endpoint; }
           // lib.optionalAttrs (p.persistentKeepalive != null) {
@@ -43,6 +53,7 @@ in
         ) wg.peers;
       };
 
+      # Адрес роутера в VPN-сети
       networks."30-${rl.wgInterface}" = {
         matchConfig.Name = rl.wgInterface;
         address = wg.address;

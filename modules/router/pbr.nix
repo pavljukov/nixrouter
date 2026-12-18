@@ -1,16 +1,26 @@
-# Policy-based routing: named tables + rules live in networkd (see
-# networkd.nix, attached to the WAN link), fwmark rules in nftables
-# (nftables.nix, `mangle` table). Routes into a table are added on the link
-# that serves it, e.g. a WireGuard netdev with `routes = [{ Table = "vpn"; ... }]`.
+# Policy-Based Routing — маршрутизация не только по адресу назначения, но и
+# по источнику, метке пакета и т.д. (например: часть LAN — через VPN).
+#
+# Из чего состоит:
+#   router.pbr.tables    — именованные таблицы маршрутизации (здесь);
+#   router.pbr.rules     — правила `ip rule` (networkd.nix, на WAN-линке);
+#   router.pbr.markRules — правила nftables, ставящие fwmark (nftables.nix,
+#                          таблица mangle);
+#   маршруты в таблицу добавляются на том линке, который её обслуживает,
+#   например на wg0: routes = [ { Destination = "0.0.0.0/0"; Table = "vpn"; } ].
+#
+# Диагностика: ip rule; ip route show table vpn
 { config, lib, ... }:
 let
   cfg = config.router.pbr;
 in
 {
+  # Имена таблиц появятся в networkd и в `ip route show table <имя>`
   systemd.network.config.routeTables = cfg.tables;
 
   assertions = [
     {
+      # 253 default, 254 main, 255 local — системные таблицы ядра
       assertion = lib.all (
         id:
         !lib.elem id [
