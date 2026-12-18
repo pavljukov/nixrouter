@@ -32,6 +32,7 @@ let
   set = xs: "{ ${lib.concatMapStringsSep ", " toString xs} }";
   quoted = xs: set (map (x: ''"${x}"'') xs);
   internal = quoted rl.internalInterfaces;
+  offload = cfg.tuning.flowOffload;
 
   # Разделяем источники SSH на IPv4 и IPv6 (разные селекторы ip/ip6)
   isV6 = lib.hasInfix ":";
@@ -51,10 +52,24 @@ in
     # При применении удалить ВСЕ таблицы (в т.ч. оставленные другими
     # программами) — ruleset всегда ровно такой, как в git
     flushRuleset = true;
+    # Проверка ruleset при сборке идёт в «песочнице» без наших сетевых карт:
+    # убираем список устройств flowtable, остальное проверяется как есть
+    preCheckRuleset = lib.optionalString offload ''
+      sed -i '/devices = {/d' ruleset.conf
+    '';
     tables = {
       filter = {
         family = "inet";
         content = ''
+          ${lib.optionalString offload ''
+            # Fast path (router.tuning.flowOffload, см. tuning.nix): установленные
+            # соединения между WAN и LAN пересылаются прямо с ingress-хука
+            flowtable fastpath {
+              hook ingress priority filter;
+              devices = { ${wan}, ${lan} };
+            }
+          ''}
+
           chain prerouting_raw {
             type filter hook prerouting priority raw; policy accept;
             # Мягкая проверка обратного пути (loose rp_filter): с WAN отбрасываем
@@ -105,6 +120,10 @@ in
             # Подгонять TCP MSS под MTU маршрута (PPPoE, туннели) — иначе
             # «зависают» некоторые сайты
             tcp flags syn tcp option maxseg size set rt mtu
+
+            # Установленные TCP/UDP-соединения — в fast path; дальнейшие пакеты
+            # этих соединений пойдут в обход цепочек (уже разрешены)
+            ${lib.optionalString offload "meta l4proto { tcp, udp } ct state established flow add @fastpath"}
 
             ct state vmap { established : accept, related : accept, invalid : drop }
 

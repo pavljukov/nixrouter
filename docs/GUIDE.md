@@ -105,6 +105,7 @@ modules/router/
   wireguard.nix              wg0
   bird.nix                   BIRD 2
   gitops.nix                 автоприменение из git
+  tuning.nix                 производительность: flowtable, IRQ, RPS, governor, watchdog
 secrets/router.yaml          зашифрованные секреты (sops)
 .sops.yaml                   кто может расшифровать секреты
 .github/workflows/check.yml  CI: форматирование + полная сборка
@@ -228,6 +229,65 @@ age-ключом. Подробно — раздел 8.
   (+ до 15 мин случайной задержки) выполняет
   `nixos-rebuild switch --flake github:pavljukov/nixrouter#nixrouter`.
   Используется закоммиченный `flake.lock`, перезагрузка не выполняется.
+
+### 4.11. Железо и оптимизация (`tuning.nix`)
+
+| Компонент | Что стоит |
+|---|---|
+| CPU | Intel Celeron N3160 (Braswell/Airmont), 4 ядра, 1.6–2.24 ГГц, TDP 6 Вт, AES-NI |
+| RAM | 8 ГБ |
+| Диск | SATA SSD 256 ГБ (AMD R5MS256G5) |
+| Сеть | 2× Realtek RTL8111H/8168H (драйвер `r8169`, прошивка `rtl8168h-2`), 1 Гбит/с, одна очередь RX/TX, ring 256 (максимум) |
+| Watchdog | Intel iTCO (`iTCO_wdt`) |
+| Плата | Aptio CRB, BIOS 5.11 (07/2023) |
+
+Слабое место — CPU: у сетевых карт одна очередь, без настройки ядро направляет
+прерывания обеих карт на одно ядро, и при нагрузке оно упирается в 100% softirq.
+Поэтому:
+
+| Оптимизация | Что делает | Где |
+|---|---|---|
+| **flowtable (fast path)** | пакеты установленных TCP/UDP-соединений WAN↔LAN пересылаются с ingress-хука, минуя маршрутизацию и цепочки firewall. Главный выигрыш на слабом CPU | `router.tuning.flowOffload`, nftables.nix |
+| **IRQ affinity** | прерывание WAN → CPU0, LAN → CPU1 | `router.tuning.nics.<if>.irqCpu`, сервис `nic-affinity` |
+| **RPS/RFS** | разбор принятых пакетов раскидывается по остальным ядрам (программная замена RSS): WAN → ядра 1–3 (`e`), LAN → 0,2,3 (`d`) | `router.tuning.nics.<if>.rpsCpus` |
+| **netdev_budget 600 / 4000 мкс, backlog 4096** | больше пакетов за проход softirq, длиннее очередь для RPS | tuning.nix |
+| **governor `performance`** | постоянная максимальная частота — меньше задержка; цена ~1 Вт | `router.tuning.cpuGovernor` |
+| **аппаратный watchdog** | systemd «кормит» iTCO; если система зависнет на 30 с — плата перезагрузится сама | `router.tuning.watchdog` |
+| **`noatime`** | меньше записей на SSD | hosts/nixrouter/default.nix |
+| прошивки и микрокод | явно включены (`rtl8168h-2`, microcode Intel) | hosts/nixrouter/default.nix |
+
+Что уже было оптимально и не трогалось: у `r8169` по умолчанию включены
+`napi_defer_hard_irqs=1` и `gro_flush_timeout=20000` (мягкое объединение
+прерываний), ring-буферы на максимуме, TSO/GSO/GRO и checksum offload включены,
+TRIM по таймеру (`fstrim.timer`), планировщик диска `mq-deadline`,
+таблица conntrack 262144. EEE картой не поддерживается.
+
+Особенности flowtable:
+
+* в fast path попадает только соединение, уже разрешённое forward-цепочкой;
+  новые соединения всегда проходят firewall целиком;
+* трафик `wg0` в fast path не идёт (туннель обрабатывается отдельно);
+* счётчики правил forward не видят пакеты offload-соединений — смотрите
+  `sudo conntrack -L | grep OFFLOAD`;
+* при сборке проверка ruleset идёт без строки `devices` (в песочнице нет
+  сетевых карт) — `preCheckRuleset` в nftables.nix.
+
+Проверка:
+
+```sh
+sudo nft list flowtables
+sudo conntrack -L | grep -c OFFLOAD      # соединения в fast path
+grep enp /proc/interrupts               # прерывания: enp2s0 на CPU0, enp3s0 на CPU1
+cat /sys/class/net/enp*/queues/rx-0/rps_cpus
+systemctl show -p RuntimeWatchdogUSec   # 30s
+mpstat -P ALL 1                         # (nix-shell -p sysstat) загрузка ядер под трафиком
+```
+
+Замер пропускной способности: клиент в LAN — `iperf3 -s`, хост снаружи
+(в 10.48.12.0/24) — через проброс порта 5201 или наоборот
+`iperf3 -c <клиент> -P 4 -t 30`, одновременно `mpstat` на роутере.
+Если на гигабите одно ядро упирается в 100% `%soft` — можно поиграть
+`rpsCpus` и параметрами `ethtool -C` (rx-usecs) у r8169.
 
 ## 5. Как была выполнена установка
 
@@ -653,3 +713,7 @@ systemd.network.networks."40-vlan20" = {
 | `wireguard.listenPort` / `address` / `peers` | `51820` / `10.100.0.1/24` / `[]` | параметры wg0 |
 | `bird.enable` / `routerId` / `extraConfig` | `false` / `null` / `""` | BIRD 2 |
 | `gitops.enable` / `flake` / `dates` | `false` / — / `"04:00"` | автоприменение из git |
+| `tuning.flowOffload` | `true` | fast path nftables (flowtable) |
+| `tuning.nics.<if>.irqCpu` / `rpsCpus` | `null` | привязка прерываний / маска ядер RPS |
+| `tuning.cpuGovernor` | `null` | cpufreq governor |
+| `tuning.watchdog` | `false` | аппаратный watchdog |

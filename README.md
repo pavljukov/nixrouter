@@ -16,6 +16,7 @@
 | Удалённый доступ | SSH только по ключу; WireGuard `wg0` |
 | Динамическая маршрутизация (подготовлено) | BIRD 2, `router.bird.*` |
 | Деплой | `system.autoUpgrade` из GitHub + CI-сборка |
+| Оптимизация под железо (Celeron N3160, 2× RTL8168h) | flowtable fast path, IRQ affinity + RPS, governor, watchdog — `router.tuning.*` |
 
 ## Топология
 
@@ -58,6 +59,9 @@ systemd-boot.
   rate-limit) и WireGuard udp/51820. Проверено: tcp/53 с WAN закрыт, tcp/22 открыт.
   Весь DNS (порт 53) из LAN/wg0 принудительно заворачивается на роутер.
 - **Маршрутизация** — IPv4/IPv6 forwarding включены, TCP BBR, fq.
+- **Оптимизация под железо** — flowtable активен, IRQ WAN→CPU0 / LAN→CPU1, RPS,
+  governor `performance`, аппаратный watchdog 30 с, `noatime`
+  ([подробнее](docs/GUIDE.md#411-железо-и-оптимизация-tuningnix)).
 - **sops-nix** — секрет расшифровывается SSH-ключом хоста; `wg0` поднят с ключом из sops.
 
 Не проверено: на `enp3s0` нет линка (кабель не подключён), поэтому выдачу DHCP

@@ -19,5 +19,6 @@
     ./wireguard.nix # VPN wg0
     ./bird.nix # BIRD 2 (BGP/OSPF)
     ./gitops.nix # автоприменение конфигурации из git
+    ./tuning.nix # производительность под железо (flowtable, IRQ, RPS, watchdog)
   ];
 }
