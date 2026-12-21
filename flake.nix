@@ -11,7 +11,7 @@
 # Основные команды:
 #   sudo nixos-rebuild switch --flake .#nixrouter   — применить конфигурацию
 #   nix flake update                                — обновить все inputs
-#   nix flake update blocklist                      — обновить только блок-лист
+#   ./scripts/update-blocklist.sh                   — обновить только блок-лист
 #   nix flake check                                 — то же, что делает CI
 {
   description = "NixOS x86-64 router: systemd-networkd, nftables, dnsmasq, sops-nix";
@@ -30,11 +30,13 @@
 
     # Список доменов для DNS-блокировки (реклама, трекеры, телеметрия,
     # вредоносные и фишинговые сайты) — HaGeZi Multi PRO.
-    # Это обычный файл (flake = false), его хеш закреплён в flake.lock,
-    # поэтому блок-лист — часть системы: версионируется в git и
-    # откатывается вместе с ней. Обновить: `nix flake update blocklist`.
+    # URL привязан к КОНКРЕТНОМУ коммиту репозитория HaGeZi: файл по такому
+    # адресу никогда не меняется, поэтому хеш в flake.lock всегда совпадает
+    # (адрес с /main/ меняется несколько раз в день — сборка ломалась бы).
+    # Блок-лист — часть системы: версионируется в git и откатывается вместе с ней.
+    # Обновить на свежий коммит: ./scripts/update-blocklist.sh
     blocklist = {
-      url = "file+https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/pro-onlydomains.txt";
+      url = "file+https://raw.githubusercontent.com/hagezi/dns-blocklists/1c84ed4694a9b80b422ca66724bf10736690fd36/wildcard/pro-onlydomains.txt";
       flake = false;
     };
   };

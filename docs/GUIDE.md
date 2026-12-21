@@ -1,7 +1,8 @@
 # nixrouter — руководство
 
 Полное описание того, что и как сделано в этом репозитории, и как работать с
-роутером в повседневной жизни.
+роутером в повседневной жизни. Общие приёмы работы с NixOS (пакеты, опции,
+маршруты, firewall) с примерами — в [NIXOS-HOWTO.md](NIXOS-HOWTO.md).
 
 Содержание:
 
@@ -110,6 +111,7 @@ secrets/router.yaml          зашифрованные секреты (sops)
 .sops.yaml                   кто может расшифровать секреты
 .github/workflows/check.yml  CI: форматирование + полная сборка
 docs/GUIDE.md                это руководство
+docs/NIXOS-HOWTO.md          работа с NixOS на примере роутера
 ```
 
 Каждый файл подробно прокомментирован — при сомнениях читайте комментарии в
@@ -164,7 +166,8 @@ docs/GUIDE.md                это руководство
   `NXDOMAIN` на домен и все его поддомены.
 * `allow` превращается в `server=/домен/#` — такой домен резолвится всегда,
   даже если заблокирован родитель.
-* Блок-лист — часть системы: меняется только через `nix flake update blocklist`
+* Блок-лист — часть системы: URL привязан к конкретному коммиту HaGeZi, хеш
+  закреплён в `flake.lock`. Меняется только через `./scripts/update-blocklist.sh`
   и коммит, откатывается вместе с системой.
 * nftables перенаправляет **любой** DNS-запрос (порт 53) из LAN на роутер —
   прописать на клиенте `8.8.8.8`, чтобы обойти блокировку, не получится.
@@ -504,9 +507,9 @@ echo '<ключ>' | wg pubkey    # новый публичный — разда�
 
 ```sh
 cd ~/nixrouter
-nix flake update               # все входы: nixpkgs, sops-nix, blocklist
+nix flake update               # nixpkgs и sops-nix (блок-лист — скриптом ниже)
 nix flake update nixpkgs       # только пакеты/NixOS
-nix flake update blocklist     # только блок-лист
+./scripts/update-blocklist.sh  # только блок-лист (свежий коммит HaGeZi)
 sudo nixos-rebuild switch --flake .#nixrouter
 git commit -am "flake: update" && git push
 ```
@@ -517,7 +520,10 @@ git commit -am "flake: update" && git push
   `nixos-26.11` в `flake.nix`, `nix flake update`, собрать, прочитать
   release notes. `system.stateVersion` **не трогать**.
 * Блок-лист у HaGeZi обновляется несколько раз в день; обновлять его
-  раз в неделю-месяц вполне достаточно.
+  раз в неделю-месяц вполне достаточно. `nix flake update` его не трогает:
+  URL закреплён за коммитом, обновление — только скриптом
+  `./scripts/update-blocklist.sh` (он подставляет свежий коммит в `flake.nix`
+  и пересчитывает `flake.lock`).
 
 ## 10. Откат и восстановление
 

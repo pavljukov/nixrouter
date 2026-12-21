@@ -3,13 +3,13 @@
     "blocklist": {
       "flake": false,
       "locked": {
-        "narHash": "sha256-ThmlnUjhDFNwvbNVSzf6IaqU/vlKkM/4Qg9bjDmW4Xw=",
+        "narHash": "sha256-bXIiaUEJDsYZL9lKNYmRUR/4XItGPYlPf9GSGOcbK8s=",
         "type": "file",
-        "url": "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/pro-onlydomains.txt"
+        "url": "https://raw.githubusercontent.com/hagezi/dns-blocklists/1c84ed4694a9b80b422ca66724bf10736690fd36/wildcard/pro-onlydomains.txt"
       },
       "original": {
         "type": "file",
-        "url": "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/pro-onlydomains.txt"
+        "url": "https://raw.githubusercontent.com/hagezi/dns-blocklists/1c84ed4694a9b80b422ca66724bf10736690fd36/wildcard/pro-onlydomains.txt"
       }
     },
     "nixpkgs": {
