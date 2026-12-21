@@ -182,7 +182,7 @@ docs/GUIDE.md                это руководство
 | Цепочка | Политика | Разрешено |
 |---|---|---|
 | `prerouting_raw` | accept | с WAN отбрасываются пакеты с немаршрутизируемым источником (мягкий rp_filter) |
-| `input` | **drop** | established/related; `lo`; нужный ICMP/ICMPv6 (ping с лимитом); из LAN/wg0 — tcp 22,53 и udp 53,67; с WAN — ответы DHCP/DHCPv6, WireGuard 51820/udp, SSH только из `10.48.12.0/24` (не более 10 новых соединений/мин) |
+| `input` | **drop** | established/related; `lo`; нужный ICMP/ICMPv6 (ping с лимитом); из LAN/wg0 — tcp 22,53 и udp 53,67; с WAN — ответы DHCP/DHCPv6, WireGuard 51820/udp, SSH только из `10.48.12.0/24` и `10.48.13.0/24` (VPN администратора) (не более 10 новых соединений/мин) |
 | `forward` | **drop** | MSS clamping; established/related; anti-spoofing LAN; нужный ICMPv6; LAN/wg0 → WAN; LAN ↔ wg0; WAN → LAN только для DNAT (проброс портов) |
 | `output` | accept | всё |
 | `nat prerouting` | — | перехват DNS из LAN/wg0 на роутер; DNAT пробросов |
@@ -575,7 +575,7 @@ git commit -am "flake: update" && git push
    дойдёт до роутера сам — пушьте в `main` только то, что собралось, и
    дожидайтесь зелёного CI (для крупных правок — через ветку и PR).
    Выключить: `router.gitops.enable = false`.
-3. **SSH с WAN открыт для 10.48.12.0/24.** Если WAN станет настоящим
+3. **SSH с WAN открыт для 10.48.12.0/24 и 10.48.13.0/24 (VPN).** Если WAN станет настоящим
    интернетом — сузить `wanSshSources` или очистить и ходить через WireGuard.
 4. Пароль пользователя (для локальной консоли) хранится не в git, а в
    `/etc/shadow`, задаётся `passwd`.

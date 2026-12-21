@@ -55,7 +55,7 @@ systemd-boot.
   Блок-лист ~236 тыс. доменов; `google-analytics.com`, `mc.yandex.ru` → NXDOMAIN.
   `doubleclick.net` и `googleadservices.com` HaGeZi Pro намеренно не блокирует —
   при желании добавить в `router.dns.blocklist.deny`.
-- **Firewall** — снаружи закрыто всё, кроме SSH (только из 10.48.12.0/24,
+- **Firewall** — снаружи закрыто всё, кроме SSH (только из 10.48.12.0/24 и VPN 10.48.13.0/24,
   rate-limit) и WireGuard udp/51820. Проверено: tcp/53 с WAN закрыт, tcp/22 открыт.
   Весь DNS (порт 53) из LAN/wg0 принудительно заворачивается на роутер.
 - **Маршрутизация** — IPv4/IPv6 forwarding включены, TCP BBR, fq.
