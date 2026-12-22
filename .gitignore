@@ -1,8 +1,6 @@
-# Ссылки на результаты nix build
+# Ссылка на результат `nixos-rebuild build`
 result
 result-*
-# direnv
-.direnv/
-# Случайно расшифрованные секреты и приватные ключи — никогда в git
-*.dec.yaml
-keys.txt
+# Секреты в git не храним (ключи WireGuard лежат в /var/lib/wireguard)
+*.key
+secrets/

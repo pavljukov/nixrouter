@@ -1,85 +1,147 @@
-# nixrouter
+# NixRouter
 
-Декларативный роутер на NixOS (x86-64): Nix Flakes + GitOps.
+Домашний/офисный маршрутизатор на NixOS 26.11. Конфигурация классическая
+(`/etc/nixos`, без flakes и экспериментальных функций), git — только для
+истории изменений и резервной копии.
 
-**Полное руководство — [docs/GUIDE.md](docs/GUIDE.md)**: как всё устроено,
-как была выполнена установка, как вносить изменения, рецепты, секреты,
-обновления, откат, диагностика, расширение (WireGuard, PBR, BGP, VLAN).
+| Задача | Чем решается | Файл |
+|---|---|---|
+| Сеть (WAN по DHCP, LAN, IPv6) | systemd-networkd | `modules/network.nix` |
+| Firewall и NAT | nftables | `modules/firewall.nix` |
+| DNS, DHCP | dnsmasq | `modules/dnsmasq.nix` |
+| Блокировка рекламы | dnsmasq + список HaGeZi | `modules/adblock.nix` |
+| VPN | WireGuard (через networkd) | `modules/wireguard.nix` |
+| Динамическая маршрутизация | BIRD 3 | `modules/bird.nix` |
+| Оптимизация под железо | IRQ, RPS, flowtable, watchdog | `modules/tuning.nix` |
+| Версия пакетов | закреплённый выпуск nixos-26.11 | `nixpkgs.nix` |
 
-**Работа с NixOS на примере роутера — [docs/NIXOS-HOWTO.md](docs/NIXOS-HOWTO.md)**:
-поиск и установка пакетов, поиск опций, сервисы, сеть, маршруты и PBR,
-DNS/DHCP, правила firewall, проброс портов, откат.
+Подробная инструкция с примерами: [docs/HOWTO.md](docs/HOWTO.md).
 
-| Задача | Реализация |
+## Устройство
+
+```
+/etc/nixos/                 ← этот репозиторий
+├── system.nix              точка входа nixos-rebuild (берёт nixpkgs из nixpkgs.nix)
+├── nixpkgs.nix             закреплённая версия nixpkgs: URL выпуска + хеш
+├── configuration.nix       система: загрузка, Nix, пользователь, SSH, пакеты
+├── hardware-configuration.nix  диски, модули ядра (сгенерирован)
+├── router.nix              ВСЕ параметры сети: интерфейсы, адреса, DHCP,
+│                           проброс портов, пиры WireGuard, доступ по SSH
+├── modules/                логика (обычно править не нужно)
+├── update-nixpkgs.sh       обновление версии nixpkgs
+└── docs/HOWTO.md
+```
+
+Схема сети:
+
+```
+интернет ── enp2s0 (WAN, DHCP 10.48.12.12) ── nixrouter ── enp3s0 (LAN 192.168.50.1/24)
+                                                  └─────── wg0 (VPN 10.100.0.1/24, порт 51820)
+```
+
+- LAN: DHCP `.100–.249`, DNS и шлюз — `192.168.50.1`, домен `.lan`.
+- IPv6: ULA `fde3:c957:c95:1::/64` всегда; публичный /64 — если провайдер выдаст префикс.
+- Из интернета открыты только SSH (с адресов `sshFrom`) и WireGuard.
+
+**Почему без каналов и flakes.** `/etc/nixos/system.nix` — штатная точка входа
+`nixos-rebuild`: если файл есть, система собирается из него. Он берёт nixpkgs
+строго из `nixpkgs.nix` (конкретный выпуск канала + хеш), поэтому сборка
+одинакова, пока вы сами не обновите этот файл.
+
+**Секреты.** В репозитории их нет. Единственный секрет — закрытый ключ
+WireGuard — лежит в `/var/lib/wireguard/wg0.key` и создаётся автоматически.
+При переустановке его нужно перенести вручную (или выдать пирам новый открытый
+ключ роутера).
+
+## Ежедневная работа
+
+Все команды — на роутере (`ssh ipavlyukov@10.48.12.12`).
+
+```bash
+cd /etc/nixos
+micro router.nix                 # изменить
+sudo nixos-rebuild test          # применить без записи в загрузчик (откат — reboot)
+sudo nixos-rebuild switch        # применить насовсем
+git commit -am "что и зачем"     # записать в историю
+git push                         # резервная копия на GitHub
+```
+
+- `nixos-rebuild build` — только собрать (проверка ошибок), ничего не менять.
+- Ошибка в конфигурации обнаруживается при сборке: система не меняется.
+- Каталог `/etc/nixos` принадлежит пользователю `ipavlyukov`, поэтому `git`
+  работает без sudo; `nixos-rebuild` — с sudo.
+
+### Безопасное изменение сети или firewall по SSH
+
+Если изменение может отрезать доступ, сначала заведите таймер отката:
+
+```bash
+sudo systemd-run --on-active=5min --unit=rollback \
+  /nix/var/nix/profiles/system/bin/switch-to-configuration test
+sudo nixos-rebuild test          # пробуем
+# доступ остался → отменяем откат и закрепляем
+sudo systemctl stop rollback.timer
+sudo nixos-rebuild switch
+```
+
+Если доступ пропал — через 5 минут вернётся текущая конфигурация. Если
+отрезала даже она — перезагрузка: `test` не меняет загрузчик.
+
+### Откат
+
+```bash
+sudo nixos-rebuild switch --rollback   # на предыдущее поколение
+nixos-rebuild list-generations         # список поколений
+```
+
+При загрузке в меню systemd-boot доступны 10 последних поколений.
+
+## Обновление пакетов
+
+Версия nixpkgs меняется только вручную:
+
+```bash
+cd /etc/nixos
+./update-nixpkgs.sh                    # подставит последний выпуск nixos-26.11
+sudo nixos-rebuild build               # собрать
+nvd diff /run/current-system result    # что поменяется
+sudo nixos-rebuild switch
+git commit -am "nixpkgs: 26.11.xxxx" && git push
+```
+
+Новое ядро применяется после перезагрузки (`sudo reboot`).
+Переход на следующий выпуск NixOS (например 27.05): `./update-nixpkgs.sh nixos-27.05`
+— предварительно прочитать release notes.
+
+Список рекламных доменов обновляется сам (раз в неделю), см. `modules/adblock.nix`.
+
+## Диагностика
+
+| Что | Команда |
 |---|---|
-| Интерфейсы, DHCPv4/DHCPv6-PD клиент, RA, VLAN, PBR | `systemd-networkd` |
-| DNS-кеш, DHCPv4 + статические аренды, зона `.lan` | `dnsmasq` |
-| Блокировка рекламы и трекеров | список HaGeZi Multi PRO → dnsmasq (`NXDOMAIN`) |
-| Firewall, NAT, перехват DNS, проброс портов, fwmark | `nftables` (один ruleset `inet`) |
-| Секреты | `sops-nix` (age, ключ хоста из SSH ed25519) |
-| Удалённый доступ | SSH только по ключу; WireGuard `wg0` |
-| Динамическая маршрутизация (подготовлено) | BIRD 2, `router.bird.*` |
-| Деплой | `system.autoUpgrade` из GitHub + CI-сборка |
-| Оптимизация под железо (Celeron N3160, 2× RTL8168h) | flowtable fast path, IRQ affinity + RPS, governor, watchdog — `router.tuning.*` |
+| Интерфейсы и адреса | `networkctl`, `ip -br a`, `networkctl status enp2s0` |
+| Маршруты | `ip route`, `ip -6 route`, `ip rule` |
+| Firewall | `sudo nft list ruleset` |
+| Соединения/NAT | `sudo conntrack -L` |
+| DHCP-клиенты | `cat /var/lib/dnsmasq/dnsmasq.leases` |
+| DNS | `dig @127.0.0.1 example.com`, `journalctl -u dnsmasq` |
+| WireGuard | `sudo wg show` |
+| BIRD | `sudo birdc show protocols` |
+| Ошибки служб | `systemctl --failed`, `journalctl -b -p err` |
+| Трафик | `sudo tcpdump -ni enp2s0`, `iperf3` |
 
-## Топология
+## Установка с нуля
 
-```
-Провайдер ── enp2s0 (WAN, DHCPv4 + DHCPv6-PD /60) ─[nixrouter]─ enp3s0 (LAN)
-                                                       │  192.168.50.1/24
-                                                       │  fde3:c957:c95:1::1/64 + делегированный ::/64
-                                                       └─ wg0 10.100.0.1/24, udp/51820
-```
-
-## Быстрый старт
-
-```sh
-ssh ipavlyukov@10.48.12.12
-cd ~/nixrouter && git pull
-micro hosts/nixrouter/default.nix               # все настройки хоста — здесь
-sudo nixos-rebuild switch --flake .#nixrouter   # применить
-git commit -am "..." && git push                # CI проверит, GitOps применит
-```
-
-Откат: `sudo nixos-rebuild switch --rollback` или предыдущее поколение в меню
-systemd-boot.
-
-## Текущее состояние (2026-12-18)
-
-Конфигурация применена на хосте `nixrouter` (10.48.12.12), после перезагрузки
-поднимается чисто (ядро 6.18.68, упавших юнитов нет). CI на GitHub проходит.
-
-Проверено на работающей системе:
-
-- **WAN (`enp2s0`)** — systemd-networkd получает по DHCP тот же адрес 10.48.12.12
-  (`ClientIdentifier=mac` + `RequestAddress`). NetworkManager выключен.
-- **LAN (`enp3s0`)** — 192.168.50.1/24 и fde3:c957:c95:1::1/64 назначены.
-  DHCP-пул 192.168.50.100–249 (dnsmasq), IPv6 через SLAAC из RA роутера.
-- **DNS** — dnsmasq отвечает на 127.0.0.1 / LAN / wg0, `nixrouter.lan` резолвится.
-  Блок-лист ~236 тыс. доменов; `google-analytics.com`, `mc.yandex.ru` → NXDOMAIN.
-  `doubleclick.net` и `googleadservices.com` HaGeZi Pro намеренно не блокирует —
-  при желании добавить в `router.dns.blocklist.deny`.
-- **Firewall** — снаружи закрыто всё, кроме SSH (только из 10.48.12.0/24 и VPN 10.48.13.0/24,
-  rate-limit) и WireGuard udp/51820. Проверено: tcp/53 с WAN закрыт, tcp/22 открыт.
-  Весь DNS (порт 53) из LAN/wg0 принудительно заворачивается на роутер.
-- **Маршрутизация** — IPv4/IPv6 forwarding включены, TCP BBR, fq.
-- **Оптимизация под железо** — flowtable активен, IRQ WAN→CPU0 / LAN→CPU1, RPS,
-  governor `performance`, аппаратный watchdog 30 с, `noatime`
-  ([подробнее](docs/GUIDE.md#411-железо-и-оптимизация-tuningnix)).
-- **sops-nix** — секрет расшифровывается SSH-ключом хоста; `wg0` поднят с ключом из sops.
-
-Не проверено: на `enp3s0` нет линка (кабель не подключён), поэтому выдачу DHCP
-и NAT для реального клиента нужно проверить, подключив устройство в LAN.
-
-### Важно
-
-1. **Сохраните ключ администратора sops** — `~/.config/sops/age/keys.txt` на роутере.
-   Без него нельзя редактировать секреты.
-2. **GitOps применяет `main` автоматически** — ежедневно около 04:00. Сломанный
-   коммит дойдёт до роутера сам: дожидайтесь зелёного CI.
-   Выключение: `router.gitops.enable = false`.
-3. **SSH только по ключу**, вход по паролю и root-логин отключены.
-   Пароль локальной консоли не менялся.
-4. **WireGuard без пиров** — добавляются в `router.wireguard.peers`.
-   Публичный ключ роутера: `3t/RbjNKveXAnZ3jHQxATI97KZC86eC/ZSPSkcR5tgY=`.
-5. PBR и BIRD 2 подготовлены, но выключены — примеры в [docs/GUIDE.md](docs/GUIDE.md#13-расширение-wireguard-pbr-birdbgp-vlan).
+1. Установить NixOS 26.11 с USB, создать пользователя `ipavlyukov`.
+2. Склонировать репозиторий, сохранив сгенерированную аппаратную конфигурацию:
+   ```bash
+   sudo mv /etc/nixos /etc/nixos.install
+   sudo git clone https://github.com/pavljukov/nixrouter /etc/nixos
+   sudo cp /etc/nixos.install/hardware-configuration.nix /etc/nixos/
+   sudo chown -R ipavlyukov: /etc/nixos
+   ```
+3. Проверить имена интерфейсов (`ip link`) и `router.nix`.
+4. `sudo nixos-rebuild switch`, затем `sudo reboot`.
+5. Перенести ключ WireGuard в `/var/lib/wireguard/wg0.key`
+   (`root:systemd-network`, `0640`) или раздать пирам новый открытый ключ:
+   `sudo wg show wg0 public-key`.
